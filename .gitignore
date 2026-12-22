@@ -1,0 +1,13 @@
+# 数据快照与二进制产物（体积大，由 ingest 重新生成）
+data/
+
+# 运行产物（可由代码 + 快照重新生成；报告与 trials 的哈希会写入审计报告）
+runs/
+reports/
+
+# Python / 系统
+__pycache__/
+*.pyc
+.DS_Store
+.pytest_cache/
+.venv/
