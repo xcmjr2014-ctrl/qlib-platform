@@ -4,6 +4,15 @@ data/
 # 运行产物（可由代码 + 快照重新生成；报告与 trials 的哈希会写入审计报告）
 runs/
 reports/
+mlruns/
+
+# 并发进程/工具生成的临时目录（保留在磁盘，不纳入仓库）
+Users/
+.trae-html-share-packages/
+
+# 其他实验/策略目录（保留在磁盘，暂不纳入本仓库）
+fcf_strategy/
+zoo/
 
 # Python / 系统
 __pycache__/

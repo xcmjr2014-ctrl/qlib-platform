@@ -175,7 +175,7 @@ def load_universe(path: Optional[str], market: Optional[str]) -> Sequence[str]:
 def run_variant(
     dataset, segments, topk: int, n_drop: int, lr: float, seed: int,
     model_kind: str = "lgbm", benchmark: Optional[str] = "SH000300",
-    hold_thresh: int = 1, extra=None,
+    hold_thresh: int = 1, extra=None, neutralize_industry: Optional[pd.DataFrame] = None,
 ) -> pd.DataFrame:
     from qlib.backtest import backtest
     from qlib.contrib.strategy import TopkDropoutStrategy
@@ -187,6 +187,10 @@ def run_variant(
     pred = model.predict(dataset)
     if isinstance(pred, pd.Series):
         pred = pred.to_frame("score")
+    if neutralize_industry is not None and not neutralize_industry.empty:
+        from .industry import neutralize
+
+        pred = neutralize(pred, neutralize_industry)
 
     strategy = TopkDropoutStrategy(signal=pred, topk=topk, n_drop=n_drop, hold_thresh=hold_thresh)
     test_start, test_end = segments["test"]
@@ -246,6 +250,22 @@ def estimate_adv(instruments) -> float:
     per_stock = df.groupby(level=0)["$amount"].mean()
     return float(per_stock.median())
 
+def _family(model: str, label: str, hold_thresh: int, with_fin: bool, neutralize: str,
+            snapshot_id: str, universe: Sequence[str]) -> str:
+    """DSR 的"假设族"：同一预测问题下的所有试验算一族。
+
+    族内 = 同一模型、同一特征集、同一标签、同一持有约束、同一中性化方式、同一快照与股票池。
+    换股票池/标签/特征是在问另一个问题，把那些试验混进 N 会把 DSR 门槛抬到与本次
+    结论无关的高度（实测混计 N=76 时要求年化净 IR≈2.4）。
+    族内的 topk/lr/seed/测试时段仍逐条计数（含失败），多重检验不会被低估。
+    """
+    return (
+        f"{model}|{'fin' if with_fin else 'base'}|h{hold_thresh}|{neutralize}"
+        f"|{snapshot_id}|{_config_hash({'codes': sorted(universe)})[:8]}"
+        f"|lbl{_config_hash({'label': label})[:6]}"
+    )
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="qplat 端到端闭环")
     ap.add_argument("--root", default="data")
@@ -262,6 +282,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--benchmark", default="SH000300", help="留空则不计算基准")
     ap.add_argument("--hold-thresh", type=int, default=1, help="最短持有天数，用于降频")
     ap.add_argument("--with-fin", action="store_true", help="拼接 PIT 财务特征")
+    ap.add_argument("--neutralize", default="none", choices=["none", "industry"], help="预测分数中性化")
     ap.add_argument("--topk", default="30,50", help="逗号分隔，用于生成同族收益矩阵")
     ap.add_argument("--lr", default="0.05,0.1")
     ap.add_argument("--seed", type=int, default=42)
@@ -310,6 +331,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         extra = attach(build_features(pit, cal, code_map))
         print(f"[fin] features {extra.shape}, 覆盖 {extra.index.get_level_values(0).nunique()} 只")
 
+    industry_map = None
+    if args.neutralize == "industry":
+        from .industry import fetch_industry
+
+        years = sorted({pd.Timestamp(d).year for d in pd.bdate_range(args.start, args.end)})
+        industry_map = fetch_industry(universe, years)
+        print(f"[neutralize] industry map rows={len(industry_map)}, 覆盖 {industry_map['instrument'].nunique()} 只")
+
     topks = [int(x) for x in args.topk.split(",") if x]
     lrs = [float(x) for x in args.lr.split(",") if x]
     variants = [
@@ -318,7 +347,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         for lr in lrs
     ]
 
-    family = f"alpha158_{args.model}"
+    family = _family(
+        args.model, label, args.hold_thresh, args.with_fin, args.neutralize, snapshot_id, universe
+    )
     base_config = {
         "variants": variants,
         "label": label,
@@ -328,6 +359,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "model": args.model,
         "hold_thresh": args.hold_thresh,
         "with_fin": "cs_rank" if args.with_fin else False,
+        "neutralize": args.neutralize,
         "snapshot_id": snapshot_id,
         # 股票池不同结果就不可比，必须进指纹，否则会覆盖同名产物
         "universe": _config_hash({"codes": sorted(universe)}),
@@ -336,6 +368,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     fingerprint = {
         "snapshot_id": snapshot_id,
         "config_hash": _config_hash(base_config),
+        "family": family,
         "git_sha": _git_sha(),
         "seed": args.seed,
         "qlib_version": _qlib_version(),
@@ -352,6 +385,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             benchmark=args.benchmark or None,
             hold_thresh=args.hold_thresh,
             extra=extra,
+            neutralize_industry=industry_map,
         )
         reports[name] = rep
         # 每个配置跑完立刻登记：即使后面关口失败/中断，试验次数 N 也不会漏记

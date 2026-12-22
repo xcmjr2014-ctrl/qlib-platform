@@ -310,6 +310,21 @@ def test_registry_counts_all_trials_including_rejected():
         assert reg.summary()["by_family"]["momentum"]["rejected"] == 1
 
 
+def test_family_key_scopes_hypothesis_not_evaluation_choices():
+    """DSR 的 N 按假设族计数：换时段/种子算同族，换股票池/标签/特征算另一族。"""
+    from qplat.run import _family
+
+    u = ["SH600000", "SZ000001"]
+    base = _family("lgbm", "Ref($close,-20)/$close-1", 20, True, "industry", "snap1", u)
+    assert _family("lgbm", "Ref($close,-20)/$close-1", 20, True, "industry", "snap1", u) == base
+    assert _family("lgbm", "Ref($close,-20)/$close-1", 20, True, "industry", "snap1", u + ["SH600001"]) != base
+    assert _family("lgbm", "Ref($close,-5)/$close-1", 20, True, "industry", "snap1", u) != base
+    assert _family("lgbm", "Ref($close,-20)/$close-1", 40, True, "industry", "snap1", u) != base
+    assert _family("lgbm", "Ref($close,-20)/$close-1", 20, False, "industry", "snap1", u) != base
+    assert _family("lgbm", "Ref($close,-20)/$close-1", 20, True, "none", "snap1", u) != base
+    assert _family("lgbm", "Ref($close,-20)/$close-1", 20, True, "industry", "snap2", u) != base
+
+
 def test_registry_roundtrip_file():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "sub", "trials.jsonl")
