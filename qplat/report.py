@@ -281,10 +281,15 @@ def _trial_table(trials: List[Dict[str, Any]], limit: int = 60) -> str:
     return f"<p class='muted'>{note}</p><table><thead><tr>{headers}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
 
 
-def build_report(runs_dir: str = "runs", data_dir: str = "data") -> str:
+def build_report(runs_dir: str = "runs", data_dir: str = "data", gate_name: Optional[str] = None) -> str:
     gates = _load_gates(runs_dir)
     trials = _load_trials(runs_dir)
     latest = gates[-1] if gates else None
+    if gate_name:
+        matches = [g for g in gates if g["_name"] == gate_name or g["_path"] == gate_name]
+        if not matches:
+            raise FileNotFoundError(f"未找到指定 gate: {gate_name}")
+        latest = matches[0]
     generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     trials_path = os.path.join(runs_dir, "trials.jsonl")
 
@@ -458,9 +463,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="生成 qplat 可审计 HTML 报告")
     ap.add_argument("--runs", default="runs")
     ap.add_argument("--data", default="data")
+    ap.add_argument("--gate", default=None, help="指定作为主展示的 gate 文件名（默认取最新修改的一个）")
     ap.add_argument("--out", default="reports/audit_report.html")
     args = ap.parse_args(argv)
-    html_text = build_report(args.runs, args.data)
+    html_text = build_report(args.runs, args.data, gate_name=args.gate)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as fh:
         fh.write(html_text)
